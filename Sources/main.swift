@@ -21,10 +21,11 @@ struct TailscaleState {
 
     var symbolName: String {
         switch kind {
-        case .connected:    return "circle.fill"
-        case .disconnected: return "circle"
-        case .warning:      return "exclamationmark.circle.fill"
-        case .starting:     return "circle.dotted"
+        // Filled = active, outlined = inactive (the same convention as Location Services)
+        case .connected:    return "lock.shield.fill"
+        case .disconnected: return "shield.slash"
+        case .warning:      return "exclamationmark.shield.fill"
+        case .starting:     return "shield"   // pulses while starting
         }
     }
 
@@ -168,6 +169,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .withSymbolConfiguration(config)
         image?.isTemplate = true
         statusItem.button?.image = image
+        state.kind == .starting ? startPulse() : stopPulse()
+    }
+
+    // MARK: Pulse while starting
+
+    private var pulseTimer: Timer?
+
+    private func startPulse() {
+        guard pulseTimer == nil, let button = statusItem.button else { return }
+        var dim = true
+        pulseTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { _ in
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.8
+                button.animator().alphaValue = dim ? 0.35 : 1
+            }
+            dim.toggle()
+        }
+        pulseTimer?.fire()
+    }
+
+    private func stopPulse() {
+        pulseTimer?.invalidate()
+        pulseTimer = nil
+        statusItem.button?.alphaValue = 1
     }
 
     // MARK: Menu

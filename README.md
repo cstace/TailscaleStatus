@@ -5,10 +5,12 @@ See at a glance whether your tailnet is up without opening anything.
 
 | Icon | Meaning |
 | --- | --- |
-| Filled circle | Connected |
-| Empty circle | Disconnected, logged out or Tailscale isn't running |
-| Exclamation | Connected but Tailscale is reporting an issue |
-| Dotted circle | Starting up |
+| Shield with padlock (`lock.shield.fill`) | Connected |
+| Shield with slash (`shield.slash`) | Disconnected, logged out or Tailscale isn't running |
+| Shield with exclamation (`exclamationmark.shield.fill`) | Connected but Tailscale is reporting an issue |
+| Pulsing outlined shield (`shield`) | Starting up |
+
+Filled means active and outlined means inactive, the same convention macOS uses for Location Services.
 
 Click the icon for more detail:
 
