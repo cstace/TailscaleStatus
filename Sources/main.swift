@@ -1,6 +1,7 @@
 // Tailscale Status — a tiny menu bar indicator for Tailscale.
-// Filled circle = connected, hollow = disconnected, exclamation = issues.
+// Padlock shield = connected, slashed shield = disconnected, exclamation shield = issues.
 // Updates instantly from Tailscale's event stream, with a 30s safety recheck.
+// Click for the menu, Option-click to connect or disconnect.
 
 import AppKit
 import ServiceManagement
@@ -12,6 +13,7 @@ struct TailscaleState {
 
     var kind: Kind
     var summary: String
+    var backend = ""          // raw BackendState, empty if Tailscale isn't running
     var warnings: [String] = []
     var hostName: String?
     var ipv4: String?
@@ -55,6 +57,7 @@ struct TailscaleState {
         default:
             state = TailscaleState(kind: .warning, summary: "Unexpected state: \(backend)")
         }
+        state.backend = backend
 
         if let me = json["Self"] as? [String: Any] {
             state.hostName = me["HostName"] as? String
@@ -94,6 +97,21 @@ enum TailscaleCLI {
             completion(data)
         }
     }
+
+    /// Runs a command such as `up` or `down` off the main thread; reports success.
+    static func run(_ arguments: [String], _ completion: @escaping (Bool) -> Void) {
+        guard let path else { return completion(false) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: path)
+            p.arguments = arguments
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            do { try p.run() } catch { return completion(false) }
+            p.waitUntilExit()
+            completion(p.terminationStatus == 0)
+        }
+    }
 }
 
 // MARK: - App
@@ -109,7 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.toolTip = "Tailscale status"
         menu.delegate = self
         menu.autoenablesItems = false
-        statusItem.menu = menu
+
+        // Handle clicks ourselves so Option-click can toggle instead of opening the menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusItemClicked)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         updateIcon()
         refresh()
@@ -195,6 +217,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.alphaValue = 1
     }
 
+    // MARK: Clicks and connect / disconnect
+
+    @objc private func statusItemClicked() {
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            toggleConnection()
+        } else {
+            // Attach the menu just for this click so it opens like a normal menu bar extra
+            statusItem.menu = menu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+        }
+    }
+
+    @objc private func switchFlipped() {
+        menu.cancelTracking()
+        toggleConnection()
+    }
+
+    private func toggleConnection() {
+        switch state.backend {
+        case "Running", "Starting":
+            setTransient("Disconnecting…")
+            TailscaleCLI.run(["down"]) { _ in DispatchQueue.main.async { self.refresh() } }
+        case "Stopped":
+            setTransient("Connecting…")
+            TailscaleCLI.run(["up"]) { ok in
+                DispatchQueue.main.async {
+                    if !ok { self.openTailscale() }  // e.g. settings need confirming in the app
+                    self.refresh()
+                }
+            }
+        default:
+            // Not running, logged out or awaiting approval: Tailscale's own app handles these
+            openTailscale()
+        }
+    }
+
+    /// Pulses the icon straight away so the click feels instant.
+    private func setTransient(_ summary: String) {
+        state.kind = .starting
+        state.summary = summary
+        updateIcon()
+    }
+
     // MARK: Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -209,9 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(header)
         }
 
-        let summary = info(state.summary)
-        summary.image = NSImage(systemSymbolName: state.symbolName, accessibilityDescription: nil)
-        menu.addItem(summary)
+        menu.addItem(switchRow())
         for warning in state.warnings { menu.addItem(info("⚠︎ \(warning)")) }
 
         if state.kind == .connected || state.kind == .warning {
@@ -236,6 +300,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(action("Quit Tailscale Status", #selector(quit), key: "q"))
+    }
+
+    /// Status row with a Wi-Fi style switch: "[icon] Connected        (on)"
+    private func switchRow() -> NSMenuItem {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 30))
+        view.autoresizingMask = .width
+
+        let icon = NSImageView(image: NSImage(systemSymbolName: state.symbolName,
+                                              accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .labelColor
+        let label = NSTextField(labelWithString: state.summary)
+        label.font = .menuFont(ofSize: 0)
+        let toggle = NSSwitch()
+        toggle.controlSize = .small
+        toggle.state = (state.backend == "Running" || state.backend == "Starting") ? .on : .off
+        toggle.isEnabled = ["Running", "Starting", "Stopped"].contains(state.backend)
+        toggle.target = self
+        toggle.action = #selector(switchFlipped)
+        toggle.setAccessibilityLabel("Connect Tailscale")
+
+        for v in [icon, label, toggle] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            icon.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            toggle.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 12),
+            toggle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            toggle.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+
+        let item = NSMenuItem()
+        item.view = view
+        return item
     }
 
     private func info(_ title: String) -> NSMenuItem {

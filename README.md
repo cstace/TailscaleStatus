@@ -12,9 +12,9 @@ See at a glance whether your tailnet is up without opening anything.
 
 Filled means active and outlined means inactive, the same convention macOS uses for Location Services.
 
-Click the icon for more detail:
+**Option-click** the icon to connect or disconnect in one click. A normal click opens the menu:
 
-- Current state and any warnings Tailscale reports
+- Current state with a switch to connect or disconnect, plus any warnings Tailscale reports
 - This Mac's name and Tailscale IP (click to copy)
 - Your tailnet and how many devices are online
 - Open Tailscale, Launch at Login and Quit
